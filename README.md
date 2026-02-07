@@ -4,64 +4,63 @@
 
 ## 🚀 Project Overview
 
-**EnergyPulse** is an enterprise-grade Data Lakehouse designed to process, analyze, and serve real-time climate and energy market data for the MENA region. 
+**EnergyPulse** is an enterprise-grade Data Lakehouse designed to process, analyze, and serve near-real-time climate and energy market data for the MENA region. 
 
-Unlike traditional warehouses that struggle with latency, or pure data lakes that become swamps, this platform leverages a **Modern Streaming Architecture** to deliver insights with sub-second latency while maintaining the governance and ACID compliance of a warehouse.
+This platform leverages a **Modern Micro-Batch Architecture** to deliver high-frequency insights with low latency while maintaining the governance and ACID compliance of a warehouse through the use of Open Table Formats.
 
 ### 💡 The Value Proposition
 This project solves a critical "Energy Intelligence" gap by unifying disparate data sources:
 *   **Grid Load:** Historical generation data from [Ember](https://ember-energy.org/data/yearly-electricity-data/) (Batch).
-*   **Renewables:** Solar irradiance & PV nowcasts from [Solcast](https://docs.solcast.com.au/) (Streaming).
-*   **Environmental:** Global air quality data from [OpenAQ](https://docs.openaq.org/about/about) and weather data from [Open-Meteo](https://open-meteo.com/) (Real-time).
-*   **Economics:** Forex rates from [ExchangeRate.host](https://exchangerate.host/documentation) for energy trading analysis (Real-time).
+*   **Renewables:** Solar irradiance & PV nowcasts from [Solcast](https://docs.solcast.com.au/) (NRT).
+*   **Environmental:** Global air quality data from [OpenAQ](https://docs.openaq.org/about/about) and weather data from [Open-Meteo](https://open-meteo.com/) (NRT).
+*   **Economics:** Forex rates from [ExchangeRate.host](https://exchangerate.host/documentation) for energy trading analysis (NRT).
 
 ---
 
 ## 🏗️ Architecture & Tech Stack
 
-This platform is built on the **Kappa Architecture** principles (treating batch as a special case of streaming) with a robust **Iceberg-based Storage Layer**.
+The platform is built on **Micro-Batching principles**, striking a balance between operational simplicity and low-latency data availability using a robust **Iceberg-based Storage Layer**.
 
 | Component | Technology | Why this choice? |
 | :--- | :--- | :--- |
-| **Streaming Backbone** | **Apache Kafka** + **Apache Flink** | Decouples producers from consumers. Flink handles stateful event-time processing (watermarks, windowing) that Lambda implementation cannot. |
-| **Storage Layer** | **Apache Iceberg** (S3) | **Vendor Neutrality.** Data lives in open formats (Parquet) with full ACID support, accessible by any engine (Spark, Trino, BigQuery). |
-| **Compute Engine** | **Google BigQuery** | Serverless, high-performance SQL analysis on top of Iceberg external tables. Zero operational overhead for the warehouse layer. |
-| **Orchestration** | **Apache Airflow** | Manages backfills, dbt runs, and batch ingestions as DAGs. |
-| **Transformation** | **dbt (data build tool)** | Brings software engineering practices (testing, version control, CI/CD) to SQL transformations. |
-| **Infrastructure** | **Terraform** | Full Infrastructure-as-Code (IaC) for reproducible disaster recovery. |
+| **Orchestration** | **Apache Airflow** | The "Brain" of the pipeline. Manages high-frequency ingestion DAGs, dbt transformations, and backfills. |
+| **Ingestion** | **Python (Requests/Pandas)** | Modular collectors poll APIs and land data as Parquet files in the landing zone. |
+| **Storage Layer** | **Apache Iceberg** (S3/GCS) | **Vendor Neutrality.** Data lives in open formats with full ACID support, enabling time travel and schema evolution. |
+| **Compute Engine** | **Google BigQuery** | Serverless SQL analysis on top of Iceberg. Handles heavy lifting for the Silver/Gold layers. |
+| **Transformation** | **dbt (data build tool)** | Implements incremental materialization to process new batches efficiently with full testing and version control. |
+| **Infrastructure** | **Terraform** | Full Infrastructure-as-Code (IaC) for reproducible and scalable cloud resources. |
 
 ---
 
 ## 🔄 Data Flow
 
 1.  **Ingestion**: 
-    *   Python **Collectors** poll APIs and publish normalized events to **Kafka**.
-    *   Batch files are processed by a **Batch Loader** and funneled into the same pipeline.
-2.  **Processing**:
-    *   **Flink** consumes Kafka topics, performs stateful deduplication, and writes to **Apache Iceberg** tables in S3 (Bronze Layer).
+    *   **Airflow** triggers Python **Collectors** every 15-30 minutes.
+    *   Data is fetched from APIs, normalized, and written to the **Immutable Landing Zone** (S3/GCS) as Parquet.
+2.  **Storage (Bronze)**:
+    *   New batches are appended to **Apache Iceberg** tables, ensuring transactional integrity.
 3.  **Warehousing**:
-    *   **BigQuery** mounts the Iceberg tables as external tables.
-    *   **dbt** transforms raw data into **Silver** (Cleaned) and **Gold** (Aggregated KPIs) layers.
+    *   **BigQuery** queries the Iceberg tables directly via external table definitions.
+    *   **dbt** performs incremental transformations to create **Silver** (Cleaned) and **Gold** (Aggregated KPIs) layers.
 4.  **Serving**:
-    *   BI Tools (Superset/Looker) query the Gold layer for dashboards.
-    *   Operational APIs serve real-time metrics.
+    *   BI Tools (Looker/Superset) query the Gold layer for near-real-time dashboards.
 
 ---
 
 ## 🛠️ Key Features for Production Readiness
 
-*   **Immutable Landing Zone**: All raw data is preserved in S3 before processing (Replayability).
-*   **Dead Letter Queues (DLQ)**: Bad data is isolated, never dropped, ensuring 100% data auditability.
-*   **Data Contracts**: Schema validation at the Kafka entry point prevents downstream breakage.
-*   **Cost Optimization**: Leveraging Iceberg for storage allows BigQuery to query only what is needed, avoiding expensive streaming insert costs.
+*   **Incremental Processing**: dbt only transforms the latest data batch, minimizing compute costs and latency.
+*   **Immutable Landing Zone**: All raw data is preserved before processing, allowing for 100% replayability in case of failure.
+*   **Schema Evolution**: Apache Iceberg handles column changes seamlessly without requiring full table rewrites.
+*   **Cost Efficiency**: Uses serverless compute (Airflow/BigQuery) so you only pay for what you use during batch cycles.
 
 ## 🚀 Getting Started
 
 ### Prerequisites
-*   Docker & Docker Compose
 *   Python 3.10+
+*   Cloud Provider Account (GCP preferred)
 *   Terraform
-*   GCP Credentials
+*   Docker (for running Airflow locally)
 
 <!-- ### Quick Start
 ```bash
@@ -72,12 +71,11 @@ git clone https://github.com/yourusername/energypulse.git
 cd terraform
 terraform init && terraform apply
 
-# 3. Start Local Services
+# 3. Start Airflow
 docker-compose up -d
 
-# 4. Deploy Flink Jobs
-./scripts/deploy_flink.sh
+# 4. Trigger Ingestion
+airflow dags trigger energy_pulse_ingestion
 ``` -->
 
 ---
-
